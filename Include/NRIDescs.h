@@ -2383,6 +2383,7 @@ NriStruct(DeviceDesc) {
         bool rootConstantsOffset;                                 // see "SetRootConstantsDesc" (D3D11: unsupported)
         bool nonConstantBufferRootDescriptorOffset;               // see "SetRootDescriptorDesc" (D3D11: unsupported)
         bool mutableDescriptorType;                               // see "DescriptorType::MUTABLE"
+        bool nullDescriptor;                                      // Allow NULL in "UpdateDescriptorRangeDesc::descriptors"
         bool extendedDynamicState;                                // VK: allows to use "VertexBufferDesc::stride" (dynamic) instead of "VertexStreamDesc::stride" (static). Widely supported
         bool unifiedTextureLayouts;                               // VK: allows to use "GENERAL" everywhere: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_unified_image_layouts.html
         bool resourceAliasing;                                    // placing textures or buffers in overlapping memory ranges (D3D11: unsupported); sparse tile aliasing is independent

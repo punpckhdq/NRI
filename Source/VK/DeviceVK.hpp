@@ -416,10 +416,15 @@ static void WriteTextures(VkWriteDescriptorSet& writeDescriptorSet, size_t& scra
     scratchOffset += rangeUpdateDesc.descriptorNum * sizeof(VkDescriptorImageInfo);
 
     for (uint32_t i = 0; i < rangeUpdateDesc.descriptorNum; i++) {
-        const DescriptorVK& descriptorVK = *(DescriptorVK*)rangeUpdateDesc.descriptors[i];
+        const DescriptorVK* descriptorVK = (DescriptorVK*)rangeUpdateDesc.descriptors[i];
 
-        imageInfos[i].imageView = descriptorVK.GetImageView();
-        imageInfos[i].imageLayout = descriptorVK.GetTexViewDesc().expectedLayout;
+        if (descriptorVK) {
+            imageInfos[i].imageView = descriptorVK->GetImageView();
+            imageInfos[i].imageLayout = descriptorVK->GetTexViewDesc().expectedLayout;
+        } else {
+            imageInfos[i].imageView = VK_NULL_HANDLE;
+            imageInfos[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        }
         imageInfos[i].sampler = VK_NULL_HANDLE;
     }
 
@@ -431,8 +436,11 @@ static void WriteBuffers(VkWriteDescriptorSet& writeDescriptorSet, size_t& scrat
     scratchOffset += rangeUpdateDesc.descriptorNum * sizeof(VkDescriptorBufferInfo);
 
     for (uint32_t i = 0; i < rangeUpdateDesc.descriptorNum; i++) {
-        const DescriptorVK& descriptorVK = *(DescriptorVK*)rangeUpdateDesc.descriptors[i];
-        bufferInfos[i] = descriptorVK.GetBufferInfo();
+        const DescriptorVK* descriptorVK = (DescriptorVK*)rangeUpdateDesc.descriptors[i];
+        if (descriptorVK)
+            bufferInfos[i] = descriptorVK->GetBufferInfo();
+        else
+            bufferInfos[i] = {VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
     }
 
     writeDescriptorSet.pBufferInfo = bufferInfos;
@@ -443,8 +451,8 @@ static void WriteBufferViews(VkWriteDescriptorSet& writeDescriptorSet, size_t& s
     scratchOffset += rangeUpdateDesc.descriptorNum * sizeof(VkBufferView);
 
     for (uint32_t i = 0; i < rangeUpdateDesc.descriptorNum; i++) {
-        const DescriptorVK& descriptorVK = *(DescriptorVK*)rangeUpdateDesc.descriptors[i];
-        bufferViews[i] = descriptorVK.GetBufferView();
+        const DescriptorVK* descriptorVK = (DescriptorVK*)rangeUpdateDesc.descriptors[i];
+        bufferViews[i] = descriptorVK ? descriptorVK->GetBufferView() : VK_NULL_HANDLE;
     }
 
     writeDescriptorSet.pTexelBufferView = bufferViews;
@@ -455,8 +463,8 @@ static void WriteAccelerationStructures(VkWriteDescriptorSet& writeDescriptorSet
     scratchOffset += rangeUpdateDesc.descriptorNum * sizeof(VkAccelerationStructureKHR);
 
     for (uint32_t i = 0; i < rangeUpdateDesc.descriptorNum; i++) {
-        const DescriptorVK& descriptorVK = *(DescriptorVK*)rangeUpdateDesc.descriptors[i];
-        accelerationStructures[i] = descriptorVK.GetAccelerationStructure();
+        const DescriptorVK* descriptorVK = (DescriptorVK*)rangeUpdateDesc.descriptors[i];
+        accelerationStructures[i] = descriptorVK ? descriptorVK->GetAccelerationStructure() : VK_NULL_HANDLE;
     }
 
     VkWriteDescriptorSetAccelerationStructureKHR* accelerationStructureInfo = (VkWriteDescriptorSetAccelerationStructureKHR*)(scratch + scratchOffset);
@@ -2023,6 +2031,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.features.rootConstantsOffset = true;
         m_Desc.features.nonConstantBufferRootDescriptorOffset = true;
         m_Desc.features.mutableDescriptorType = MutableDescriptorTypeFeatures.mutableDescriptorType;
+        m_Desc.features.nullDescriptor = Robustness2Features.nullDescriptor;
         m_Desc.features.descriptorHeap = m_IsSupported.descriptorHeap;
         m_Desc.features.video = m_IsSupported.videoMaintenance1
             && (m_Desc.adapterDesc.queueNum[(size_t)QueueType::VIDEO_DECODE] != 0 || m_Desc.adapterDesc.queueNum[(size_t)QueueType::VIDEO_ENCODE] != 0);
@@ -2598,14 +2607,23 @@ NRI_INLINE void DeviceVK::CopyDescriptorRanges(const CopyDescriptorRangeDesc* co
     m_VK.UpdateDescriptorSets(m_Device, 0, nullptr, copyDescriptorRangeDescNum, copies);
 }
 
+static inline DescriptorType GetUpdatedDescriptorType(const UpdateDescriptorRangeDesc& updateDescriptorRangeDesc) {
+    const DescriptorSetVK& dst = *(DescriptorSetVK*)updateDescriptorRangeDesc.descriptorSet;
+    DescriptorType descriptorType = dst.GetDesc()->ranges[updateDescriptorRangeDesc.rangeIndex].descriptorType;
+    if (descriptorType != DescriptorType::MUTABLE)
+        return descriptorType;
+
+    const DescriptorVK& descriptor0 = *(DescriptorVK*)updateDescriptorRangeDesc.descriptors[0];
+    return descriptor0.GetType();
+}
+
 NRI_INLINE void DeviceVK::UpdateDescriptorRanges(const UpdateDescriptorRangeDesc* updateDescriptorRangeDescs, uint32_t updateDescriptorRangeDescNum) {
     // Count and allocate scratch memory
     size_t scratchOffset = updateDescriptorRangeDescNum * sizeof(VkWriteDescriptorSet);
     size_t scratchSize = scratchOffset;
     for (uint32_t i = 0; i < updateDescriptorRangeDescNum; i++) {
         const UpdateDescriptorRangeDesc& updateDescriptorRangeDesc = updateDescriptorRangeDescs[i];
-        const DescriptorVK& descriptor0 = *(DescriptorVK*)updateDescriptorRangeDesc.descriptors[0];
-        DescriptorType descriptorType = descriptor0.GetType();
+        DescriptorType descriptorType = GetUpdatedDescriptorType(updateDescriptorRangeDesc);
         switch (descriptorType) {
             case DescriptorType::SAMPLER:
             case DescriptorType::TEXTURE:
@@ -2638,11 +2656,7 @@ NRI_INLINE void DeviceVK::UpdateDescriptorRanges(const UpdateDescriptorRangeDesc
         const UpdateDescriptorRangeDesc& updateDescriptorRangeDesc = updateDescriptorRangeDescs[i];
         const DescriptorSetVK& dst = *(DescriptorSetVK*)updateDescriptorRangeDesc.descriptorSet;
         const DescriptorRangeDesc& rangeDesc = dst.GetDesc()->ranges[updateDescriptorRangeDesc.rangeIndex];
-        DescriptorType descriptorType = rangeDesc.descriptorType; // this may be MUTABLE
-        if (descriptorType == DescriptorType::MUTABLE) {
-            const DescriptorVK& descriptor0 = *(DescriptorVK*)updateDescriptorRangeDesc.descriptors[0];
-            descriptorType = descriptor0.GetType();
-        }
+        DescriptorType descriptorType = GetUpdatedDescriptorType(updateDescriptorRangeDesc);
 
         VkWriteDescriptorSet& write = *(VkWriteDescriptorSet*)(writes + i * sizeof(VkWriteDescriptorSet)); // must be first and consecutive in "scratch"
         bool isArray = rangeDesc.flags & (DescriptorRangeBits::ARRAY | DescriptorRangeBits::VARIABLE_SIZED_ARRAY);

@@ -512,9 +512,15 @@ NRI_INLINE void DeviceVal::UpdateDescriptorRanges(const UpdateDescriptorRangeDes
         updateDescriptorRangeDescImpl.descriptors = descriptorsImpl + descriptorOffset;
 
         DescriptorType descriptorType = rangeDesc.descriptorType;
+        bool isNullAllowed = GetDesc().features.nullDescriptor && descriptorType != DescriptorType::SAMPLER && descriptorType != DescriptorType::MUTABLE;
         Descriptor** descriptors = (Descriptor**)updateDescriptorRangeDescImpl.descriptors;
         for (uint32_t j = 0; j < updateDescriptorRangeDesc.descriptorNum; j++) {
             const DescriptorVal* descriptorVal = (DescriptorVal*)updateDescriptorRangeDesc.descriptors[j];
+
+            if (!descriptorVal && isNullAllowed) {
+                descriptors[j] = nullptr;
+                continue;
+            }
 
             NRI_RETURN_ON_FAILURE(this, descriptorVal != nullptr, ReturnVoid(), "'[%u].descriptors[%u]' is NULL", i, j);
 
